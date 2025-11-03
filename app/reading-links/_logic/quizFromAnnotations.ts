@@ -1,41 +1,43 @@
 // app/reading-links/_logic/quizFromAnnotations.ts
-import { SentenceAnno, GramTag } from './annotate';
+import { type SentenceAnno, type GramTag } from './annotate';
 
 /** 題型定義 */
 export type QuizItem =
-  | { type: 'cloze'; prompt: string; answer: string }               // 填空（把 O 或 C 蓋掉）
+  | { type: 'cloze'; prompt: string; answer: string }                    // 填空（把 O 或 C 蓋掉）
   | { type: 'choice'; prompt: string; options: string[]; answer: string } // 單選（句型辨識）
-  | { type: 'read'; prompt: string };                               // 朗讀/跟讀（備援）
+  | { type: 'read'; prompt: string };                                    // 朗讀/跟讀（備援）
 
-/** 從 spans 判斷句型字串（不依賴 s.tags） */
+/** 從 spans 判斷句型字串（不依賴 s.tags；只看片段的 SVOC 標註） */
 function patternOf(s: SentenceAnno): string {
-  const has = (t: GramTag) => s.spans.some(sp => sp.tag === t);
-  const pat: string[] = [];
-  if (has('S')) pat.push('S');
-  if (has('V')) pat.push('V');
-  if (has('O')) pat.push('O');
-  if (has('C')) pat.push('C');
-  // 常見優先序：S V O / S V C / S V /（其他就把偵測到的順序串起來）
-  const svoc = pat.join(' + ');
+  const has = (t: GramTag) => s.spans.some(sp => (sp.tags ?? []).includes(t));
+
+  // 依常見優先序輸出
   if (has('S') && has('V') && has('O')) return 'S + V + O';
   if (has('S') && has('V') && has('C')) return 'S + V + C';
   if (has('S') && has('V') && !has('O') && !has('C')) return 'S + V';
-  return svoc || '（未分類）';
+
+  // 否則就把偵測到的核心標籤組合起來（依 S, V, O, C 的固定順序，以保決定性）
+  const order: GramTag[] = ['S', 'V', 'O', 'C'];
+  const parts = order.filter(t => has(t));
+  return parts.length ? parts.join(' + ') : '（未分類）';
 }
 
 /** 從句子挑出可做填空的片段（優先 O，再 C，再 S） */
 function pickClozeTarget(s: SentenceAnno) {
   const byPri: GramTag[] = ['O', 'C', 'S'];
   for (const tag of byPri) {
-    const span = s.spans.find(sp => sp.tag === tag);
+    const span = s.spans.find(sp => (sp.tags ?? []).includes(tag));
     if (span) return span;
   }
   return null;
 }
 
-/** 產生干擾選項（很簡單的版本） */
+/** 產生干擾選項（決定性，不洗牌） */
 function withDistractors(answer: string, pool: string[]): string[] {
+  // 以答案優先 + 現有池，做不重複合併，最多 4 個
   const uniq = Array.from(new Set([answer, ...pool])).slice(0, 4);
+
+  // 若不足 4，補固定候選（仍避免重複）
   const fallback = ['S + V', 'S + V + O', 'S + V + C', 'S + V + IO + DO'];
   const need = Math.max(0, 4 - uniq.length);
   return uniq.concat(fallback.filter(o => !uniq.includes(o)).slice(0, need));

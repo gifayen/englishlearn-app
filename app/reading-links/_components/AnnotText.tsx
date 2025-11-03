@@ -2,28 +2,29 @@
 'use client';
 
 import React from 'react';
+import ReactDOM from 'react-dom';
 import { annotateText, resolveTags, type SentenceAnno } from '../_logic/annotate';
 
 type VocabItem = {
   word: string;
   translation?: string;
-  kk?: string | null;         // 音標（保留原有 [ ... ] 樣式，不額外加外框）
+  kk?: string | null;         // 音標
   pos?: string | null;        // 詞性
-  etymology?: string | null;  // 字源（目前卡片可不顯示）
+  etymology?: string | null;  // 字源（暫不顯示）
 };
 
 export default function AnnotText({
   text,
   vocab = [],
   onPick,                      // (sentence: SentenceAnno) => void
-  onSpeak,                     // ✅ 新增：父層傳入的發音函式（共用 rate/voice）
+  onSpeak,                    // 父層傳入的發音函式
 }: {
   text: string;
   vocab?: VocabItem[];
   onPick?: (s: SentenceAnno) => void;
-  onSpeak?: (t: string) => void;   // ✅ 新增：讓父層可統一語速與聲音
+  onSpeak?: (t: string) => void;
 }) {
-  // 句子級標註（S/V/O/C…）
+  // 句子級標註
   const annos = React.useMemo<SentenceAnno[]>(() => annotateText(text), [text]);
 
   // === 懸浮字卡狀態（可停留）===
@@ -43,16 +44,25 @@ export default function AnnotText({
     return () => { if (hideTimer.current) window.clearTimeout(hideTimer.current); };
   }, []);
 
+  // client 才能拿到 viewport
+  const [viewportW, setViewportW] = React.useState<number>(1024);
+  React.useEffect(() => {
+    const update = () => setViewportW(window.innerWidth || 1024);
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
+
   /** 乾淨化 kk：合併 // -> /、去掉首尾斜線（含空白）；保留原本的中括號樣式 */
   const cleanKK = React.useCallback((raw?: string | null) => {
     if (!raw) return '';
     let s = String(raw).trim();
     s = s.replace(/\/{2,}/g, '/');            // // -> /
-    s = s.replace(/^\s*\/\s*|\s*\/\s*$/g, ''); // 去掉字首/字尾斜線（容許旁邊有空白）
-    return s.trim();                           // 不動 [ ... ] 的外觀
+    s = s.replace(/^\s*\/\s*|\s*\/\s*$/g, ''); // 去掉字首/字尾斜線
+    return s.trim();
   }, []);
 
-  // 建立單字比對的 RegExp（\bword\b，忽略大小寫；跳脫特殊字元）
+  // 建立單字比對的 RegExp（\bword\b）
   const vocabMatchers = React.useMemo(
     () =>
       vocab
@@ -64,7 +74,7 @@ export default function AnnotText({
     [vocab]
   );
 
-  // === 單句渲染 ===
+  // === 單句渲染（僅 inline span） ===
   function renderSentence(s: SentenceAnno, sIdx: number) {
     const sText = s.text;
 
@@ -76,7 +86,7 @@ export default function AnnotText({
       vocab: null as VocabItem | null,
     }));
 
-    // 2) 單字 spans（相對於單句）
+    // 2) 單字 spans
     const vSpans: { start: number; end: number; gramTags: string[]; vocab: VocabItem }[] = [];
     for (const m of vocabMatchers) {
       let match: RegExpExecArray | null;
@@ -87,16 +97,10 @@ export default function AnnotText({
       }
     }
 
-    // 3) 收集「所有切割邊界」→ 切成不重疊的小片段
+    // 3) 收集切割點
     const boundaries = new Set<number>([0, sText.length]);
-    for (const sp of gSpans) {
-      boundaries.add(sp.start);
-      boundaries.add(sp.end);
-    }
-    for (const sp of vSpans) {
-      boundaries.add(sp.start);
-      boundaries.add(sp.end);
-    }
+    for (const sp of gSpans) { boundaries.add(sp.start); boundaries.add(sp.end); }
+    for (const sp of vSpans) { boundaries.add(sp.start); boundaries.add(sp.end); }
     const points = Array.from(boundaries).sort((a, b) => a - b);
 
     type Piece = {
@@ -113,11 +117,9 @@ export default function AnnotText({
       if (a === b) continue;
       const seg = sText.slice(a, b);
 
-      // 找出覆蓋此片段的語法標籤（去重）
       const gCover = gSpans.filter(sp => sp.start < b && sp.end > a).flatMap(sp => sp.gramTags);
       const gramTags = Array.from(new Set(gCover));
 
-      // 找出覆蓋此片段的單字（若多個，以第一個為主）
       const vCover = vSpans.find(sp => sp.start < b && sp.end > a)?.vocab ?? null;
 
       pieces.push({ start: a, end: b, text: seg, gramTags, vocab: vCover });
@@ -126,7 +128,7 @@ export default function AnnotText({
     // 4) 產生唯一 key
     const keyOf = (p: Piece) => `${sIdx}-${p.start}-${p.end}`;
 
-    // 5) 樣式：語法 → 下方虛線；單字 → 底線虛線
+    // 5) 樣式與事件（全部 inline span）
     const nodes = pieces.map(p => {
       const hasGrammar = p.gramTags.length > 0;
       const tagDefs = hasGrammar ? resolveTags(p.gramTags) : [];
@@ -135,7 +137,7 @@ export default function AnnotText({
       const style: React.CSSProperties = {
         textDecoration: hasGrammar ? 'underline' : undefined,
         textDecorationStyle: hasGrammar ? 'dotted' : undefined,
-        borderBottom: p.vocab ? '2px dotted #64748b' : undefined, // 單字顯示
+        borderBottom: p.vocab ? '2px dotted #64748b' : undefined,
         cursor: hasGrammar ? 'pointer' : p.vocab ? 'help' : 'text',
       };
 
@@ -171,7 +173,6 @@ export default function AnnotText({
       );
     });
 
-    // 6) 單句輸出用 <span> 包一層（inline）
     return (
       <span key={`s-${sIdx}`}>
         {nodes}
@@ -180,19 +181,30 @@ export default function AnnotText({
     );
   }
 
-  return (
-    <>
-      {/* 逐句輸出（皆為 inline span） */}
-      {annos.map((s, idx) => renderSentence(s, idx))}
+  // === 懸浮字卡：用 Portal 丟到 document.body，避免落在 <p> 之內 ===
+  const hoverCardEl = React.useMemo(() => {
+    if (typeof document === 'undefined') return null;
+    const el = document.createElement('div');
+    el.setAttribute('data-annot-text-card', '1');
+    return el;
+  }, []);
 
-      {/* 懸浮字卡（可停留） */}
-      {card.show && card.item && (
+  React.useEffect(() => {
+    if (!hoverCardEl || typeof document === 'undefined') return;
+    document.body.appendChild(hoverCardEl);
+    return () => {
+      try { document.body.removeChild(hoverCardEl); } catch {}
+    };
+  }, [hoverCardEl]);
+
+  const HoverCardPortal = (card.show && card.item && hoverCardEl)
+    ? ReactDOM.createPortal(
         <div
           onMouseEnter={cancelHide}
           onMouseLeave={scheduleHide}
           style={{
             position: 'fixed',
-            left: Math.max(8, Math.min(card.x, window.innerWidth - 320)),
+            left: Math.max(8, Math.min(card.x, viewportW - 320)),
             top: card.y,
             zIndex: 100,
             width: 300,
@@ -208,7 +220,6 @@ export default function AnnotText({
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' as const }}>
             <div style={{ fontWeight: 900, fontSize: 16 }}>{card.item.word}</div>
 
-            {/* 詞性 chip */}
             {!!card.item.pos && (
               <span
                 style={{
@@ -224,7 +235,6 @@ export default function AnnotText({
               </span>
             )}
 
-            {/* 音標（用 cleanKK，去掉外層斜線，不動中括號） */}
             {!!card.item.kk && (
               <span
                 style={{
@@ -240,21 +250,18 @@ export default function AnnotText({
             )}
           </div>
 
-          {/* 中文釋義 */}
           {!!card.item.translation && (
             <div style={{ marginTop: 6 }}>{card.item.translation}</div>
           )}
 
-          {/* 發音按鈕（優先用父層 onSpeak；否則 fallback） */}
           <div style={{ marginTop: 10 }}>
             <button
               type="button"
               onClick={() => {
                 try {
                   if (onSpeak) {
-                    onSpeak(card.item!.word);  // ✅ 用父層統一語速/聲音
+                    onSpeak(card.item!.word);
                   } else {
-                    // fallback：本地最簡實作
                     const u = new SpeechSynthesisUtterance(card.item!.word);
                     u.lang = 'en-US';
                     window.speechSynthesis.cancel();
@@ -274,9 +281,18 @@ export default function AnnotText({
               🔊 發音
             </button>
           </div>
-        </div>
-      )}
+        </div>,
+        hoverCardEl
+      )
+    : null;
+
+  return (
+    <>
+      {/* 逐句輸出（皆為 inline span） */}
+      {annos.map((s, idx) => renderSentence(s, idx))}
+
+      {/* 懸浮字卡（Portal 到 body，避開 <p>） */}
+      {HoverCardPortal}
     </>
   );
 }
-

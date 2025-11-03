@@ -1,8 +1,14 @@
 // app/reading-links/_logic/grammarRules.ts
-// 擴充版規則庫（國中～高中）。與 Annot/Unit 現有流程相容。
-// ✅ 新增：export type UnitData、export type LearningGoal、export function deriveLearningGoalsFromUnit
+// 統一對外 API：
+// - CATEGORIES / type Category / type Stage
+// - detectGrammarPointsFromPresentSections(unit)
+// - deriveLearningGoalsFromPresentSections(unit, topN)
+// - classifyFiveSentencePatterns(unit | string)
+// 兼容舊介面：detectGrammarPointsFromUnit / deriveLearningGoalsFromUnit
 
+// ===== 1) 基本型別 =====
 export type Stage = 'JH' | 'SH';
+
 export type Category =
   | 'Tense'
   | 'Modal'
@@ -22,487 +28,437 @@ export type Category =
   | 'PhrasalVerb'
   | 'Other';
 
-// 🔸 提供給外部使用（與你在 UnitView 內的 alias 對齊）
-export type UnitData = Record<string, unknown>;
+export const CATEGORIES: { key: Category; label: string }[] = [
+  { key: 'Tense', label: '時態' },
+  { key: 'Modal', label: '情態' },
+  { key: 'Voice', label: '被動' },
+  { key: 'RelativeClause', label: '關係子句' },
+  { key: 'NounClause', label: '名詞子句' },
+  { key: 'AdverbClause', label: '副詞子句' },
+  { key: 'Conditional', label: '條件句' },
+  { key: 'Comparison', label: '比較' },
+  { key: 'Gerund/Infinitive', label: 'V-ing/to VR' },
+  { key: 'Participle', label: '分詞構句' },
+  { key: 'Inversion', label: '倒裝' },
+  { key: 'Subjunctive', label: '虛擬' },
+  { key: 'Article/Quantifier', label: '冠詞/量詞' },
+  { key: 'Preposition', label: '介系詞' },
+  { key: 'Linking/Patterns', label: '句型' },
+  { key: 'PhrasalVerb', label: '片語動詞' },
+  { key: 'Other', label: '其他' },
+];
 
-export interface RuleMatch {
+export type UnitData = {
+  dialogues?: Record<string, { speaker: string; en: string; zh?: string }[]>;
+  text?: { en?: string; zh?: string; vocabulary?: any[] };
+  reading?: { en?: string; zh?: string; vocabulary?: any[] };
+};
+
+export type RuleMatch = {
   ruleId: string;
   label: string;
   category: Category;
   stage: Stage;
   start: number;
   end: number;
-  match: string;
   explanation?: string;
-}
+};
 
-export interface GrammarRule {
-  id: string;
-  label: string;
-  stage: Stage; // 粗分國中/高中
-  category: Category;
-  description: string;
-  test: (text: string) => RuleMatch[]; // 全域搜尋多筆命中
-}
-
-// 工具：將 /g 的 regex 套用到整段文字，回傳 RuleMatch[]
-function makeRegexRule(
-  id: string,
-  label: string,
-  stage: Stage,
-  category: Category,
-  description: string,
-  pattern: RegExp,
-  explain?: (m: RegExpExecArray) => string | undefined
-): GrammarRule {
-  const re = new RegExp(
-    pattern.source,
-    pattern.flags.includes('g') ? pattern.flags : pattern.flags + 'g'
-  );
-  return {
-    id,
-    label,
-    stage,
-    category,
-    description,
-    test(text: string) {
-      const out: RuleMatch[] = [];
-      re.lastIndex = 0;
-      let m: RegExpExecArray | null;
-      while ((m = re.exec(text))) {
-        const start = m.index;
-        const match = m[0];
-        out.push({
-          ruleId: id,
-          label,
-          category,
-          stage,
-          start,
-          end: start + match.length,
-          match,
-          explanation: explain?.(m),
-        });
-        if (m[0].length === 0) re.lastIndex++; // 防止空字串比對造成死循環
-      }
-      return out;
-    },
-  };
-}
-
-// ===============
-// 規則定義（精選 35+ 條，覆蓋 JH/SH 常見考點）
-// ===============
-export const RULES: GrammarRule[] = [
-  // --- 時態 (Tense) ---
-  makeRegexRule(
-    'tense-present-simple-3s',
-    '一般現在式第三人稱單數 -s',
-    'JH',
-    'Tense',
-    '主詞第三人稱單數 + 動詞原形加 -s/-es。',
-    /\b(he|she|it|[A-Z][a-z]+)\s+(?:never\s+|often\s+|usually\s+|sometimes\s+)?\b([a-z]+?)(?:s|es)\b(?!\s+to)/gi,
-    (m) => `偵測到第三人稱單數動詞："${m[2]}+s/es"`
-  ),
-  makeRegexRule(
-    'tense-present-continuous',
-    '現在進行式 be V-ing',
-    'JH',
-    'Tense',
-    'am/is/are + V-ing。',
-    /\b(am|is|are)\s+[a-z]+ing\b/gi
-  ),
-  makeRegexRule(
-    'tense-past-simple',
-    '過去簡單式 -ed/不規則',
-    'JH',
-    'Tense',
-    '動詞過去式（含規則與常見不規則）。',
-    /\b(went|saw|took|made|had|did|said|got|came|knew|thought|told|gave|found|became|left|worked|played|watched|visited|studied|lived|liked|wanted|helped|called|used)\b/gi
-  ),
-  makeRegexRule(
-    'tense-present-perfect',
-    '現在完成式 have/has + Vpp',
-    'JH',
-    'Tense',
-    'have/has + 過去分詞；常搭配 since/for/ever/never/yet/already。',
-    /\b(?:have|has)\s+(?:already\s+|ever\s+|never\s+)?\b[a-z]+(?:ed|en|wn|lt|pt|nt)\b(?:\s+(?:since|for)\b[\w\s,.-]+)?/gi
-  ),
-  makeRegexRule(
-    'tense-future-will',
-    '未來式 will + VR',
-    'JH',
-    'Tense',
-    'will + 動詞原形。',
-    /\bwill\s+[a-z]+\b/gi
-  ),
-  makeRegexRule(
-    'tense-future-be-going-to',
-    'be going to + VR',
-    'JH',
-    'Tense',
-    'am/is/are going to + 動詞原形。',
-    /\b(am|is|are)\s+going\s+to\s+[a-z]+\b/gi
-  ),
-
-  // --- 情態 (Modal) ---
-  makeRegexRule(
-    'modal-ability-permission',
-    'can/could/may/might/should/must/have to',
-    'JH',
-    'Modal',
-    '常見情態動詞表能力、可能、建議、必要。',
-    /\b(can|could|may|might|should|must|have\s+to|has\s+to|had\s+to)\s+[a-z]+\b/gi
-  ),
-
-  // --- 被動 (Voice) ---
-  makeRegexRule(
-    'voice-passive',
-    '被動語態 be + Vpp (+ by ...)',
-    'JH',
-    'Voice',
-    'be 動詞 + 過去分詞；可接 by 片語。',
-    /\b(am|is|are|was|were|be|been|being)\s+[a-z]+(?:ed|en|wn|lt|pt|nt)\b(?:\s+by\b[\w\s,.-]+)?/gi
-  ),
-
-  // --- 關係子句 (RelativeClause) ---
-  makeRegexRule(
-    'rc-defining-who-which-that',
-    '限定用 who/which/that',
-    'JH',
-    'RelativeClause',
-    '以關代 who/which/that 連接限定用關係子句。',
-    /\b(who|which|that)\b\s+[a-z]+/gi
-  ),
-  makeRegexRule(
-    'rc-nonrestrictive',
-    '非限定用（逗號）who/which',
-    'SH',
-    'RelativeClause',
-    '逗號 + who/which 引導的非限定關係子句。',
-    /,\s*(who|which)\b[\s\S]*?,/gi
-  ),
-  makeRegexRule(
-    'rc-whose-whom-where-when',
-    'whose/whom/where/when',
-    'SH',
-    'RelativeClause',
-    '較進階之關代/關副使用。',
-    /\b(whose|whom|where|when)\b\s+[a-z]+/gi
-  ),
-
-  // --- 名詞/副詞子句 (NounClause / AdverbClause) ---
-  makeRegexRule(
-    'nc-that-clause',
-    'that 名詞子句',
-    'JH',
-    'NounClause',
-    '動詞/形容詞後接 that 子句。',
-    /\b(say|think|believe|know|hope|suggest|insist|argue|claim|report|explain|announce|notice|mean|agree|admit|decide|doubt)\b\s+that\b[\s\S]+?[\.!?]/gi
-  ),
-  makeRegexRule(
-    'ac-adv-subordinators',
-    '副詞子句 when/while/because/if/although/since',
-    'JH',
-    'AdverbClause',
-    '常見從屬連接詞引導的副詞子句。',
-    /\b(when|while|because|if|although|though|since|before|after|until)\b\s+[\w\s,'-]+?[\,!?\.]?/gi
-  ),
-
-  // --- 條件句 (Conditional) ---
-  makeRegexRule(
-    'cond-type0',
-    '零條件：If + 現在，現在',
-    'JH',
-    'Conditional',
-    '普遍真理條件句。',
-    /\bif\b\s+[^,.!?]+?\b(?:,\s*)?(?:[a-z]+s\b|[a-z]+\b)\s?(?:\.|,|;)/gi
-  ),
-  makeRegexRule(
-    'cond-type1',
-    '第一類：If + 現在，will/VR',
-    'JH',
-    'Conditional',
-    '可實現的未來條件。',
-    /\bif\b\s+[^,.!?]+?\b(?:,\s*)?\bwill\s+[a-z]+\b/gi
-  ),
-  makeRegexRule(
-    'cond-type2',
-    '第二類：If + 過去，would VR',
-    'SH',
-    'Conditional',
-    '與現在事實相反的假設。',
-    /\bif\b\s+[^,.!?]+?\b(?:,\s*)?\bwould\s+[a-z]+\b/gi
-  ),
-  makeRegexRule(
-    'cond-type3',
-    '第三類：If + had Vpp，would have Vpp',
-    'SH',
-    'Conditional',
-    '與過去事實相反的假設。',
-    /\bif\b\s+[^,.!?]+?\bhad\s+[a-z]+(?:ed|en|wn|lt|pt|nt)\b[^,.!?]*\bwould\s+have\s+[a-z]+(?:ed|en|wn|lt|pt|nt)\b/gi
-  ),
-
-  // --- 比較 (Comparison) ---
-  makeRegexRule(
-    'cmp-er-than',
-    '比較級 -er than',
-    'JH',
-    'Comparison',
-    '形容詞比較級 + than。',
-    /\b[a-z]{3,}er\s+than\b/gi
-  ),
-  makeRegexRule(
-    'cmp-more-than',
-    'more ... than',
-    'JH',
-    'Comparison',
-    '長形容詞比較級結構。',
-    /\bmore\s+[a-z-]+\s+than\b/gi
-  ),
-  makeRegexRule(
-    'cmp-as-as',
-    'as ... as',
-    'JH',
-    'Comparison',
-    '同等比較結構。',
-    /\bas\s+[^\s]+\s+as\b/gi
-  ),
-  makeRegexRule(
-    'cmp-superlative',
-    '最高級 the -est / the most',
-    'JH',
-    'Comparison',
-    'the + 形容詞最高級。',
-    /\bthe\s+(?:most\s+[a-z-]+|[a-z]{3,}est)\b/gi
-  ),
-
-  // --- 動名詞/不定詞 (Gerund/Infinitive) ---
-  makeRegexRule(
-    'gi-enjoy-like-ing',
-    'V-ing 搭配（enjoy/avoid/finish/practice）',
-    'JH',
-    'Gerund/Infinitive',
-    '特定動詞後常接 V-ing。',
-    /\b(enjoy|avoid|finish|practice|consider|mind|suggest)\b\s+[a-z]+ing\b/gi
-  ),
-  makeRegexRule(
-    'gi-to-infinitive',
-    'to VR 搭配（decide/plan/hope/agree）',
-    'JH',
-    'Gerund/Infinitive',
-    '特定動詞後常接 to VR。',
-    /\b(decide|plan|hope|agree|refuse|pretend|learn)\b\s+to\s+[a-z]+\b/gi
-  ),
-  makeRegexRule(
-    'gi-stop-try-remember',
-    'stop/try/remember + V-ing / to VR 對比',
-    'SH',
-    'Gerund/Infinitive',
-    '同一動詞接法不同意義。',
-    /\b(stop|try|remember|forget)\b\s+(?:to\s+[a-z]+|[a-z]+ing)\b/gi
-  ),
-
-  // --- 分詞構句 (Participle) ---
-  makeRegexRule(
-    'participle-ed-ing',
-    '-ed / -ing 形容詞用法',
-    'SH',
-    'Participle',
-    'bored/boring, interested/interesting 等對比。',
-    /\b([a-z]+ed|[a-z]+ing)\s+(person|people|movie|story|class|lesson|book|news|experience|thing|event|problem)\b/gi
-  ),
-
-  // --- 倒裝 (Inversion) / 虛擬 (Subjunctive) ---
-  makeRegexRule(
-    'inv-negative-adverb',
-    '否定副詞前置倒裝（Never/Hardly/Seldom）',
-    'SH',
-    'Inversion',
-    '否定副詞置句首 + 助動詞/Be 倒裝。',
-    /\b(Never|Hardly|Seldom|Rarely|Little)\b\s+(?:do|does|did|had|have|has|am|is|are|was|were|should|could|would|can|will)\b/gi
-  ),
-  makeRegexRule(
-    'subjunctive-it-is-important-that',
-    '虛擬：It is important/essential that S (should) VR',
-    'SH',
-    'Subjunctive',
-    '表示建議、必要、命令時 that 子句用原形（可省 should）。',
-    /\bIt\s+is\s+(important|essential|vital|suggested|recommended|required|demanded)\s+that\s+\w+\s+(?:should\s+)?\b[a-z]+\b/gi
-  ),
-  makeRegexRule(
-    'subjunctive-if-i-were',
-    '假設：If I were / If he were',
-    'SH',
-    'Subjunctive',
-    '與事實相反常用 were。',
-    /\bIf\s+(?:I|he|she|it)\s+were\b/gi
-  ),
-
-  // --- 冠詞/量詞/介系詞 (Article/Quantifier/Preposition) ---
-  makeRegexRule(
-    'art-quantifiers',
-    'many/much/a lot of/some/any/few/little',
-    'JH',
-    'Article/Quantifier',
-    '常見量詞偵測。',
-    /\b(many|much|a\s+lot\s+of|lots\s+of|some|any|few|a\s+few|little|a\s+little)\b/gi
-  ),
-  makeRegexRule(
-    'prep-time',
-    '時間介系詞 in/on/at/for/since/by/until',
-    'JH',
-    'Preposition',
-    '常見時間介系詞片語。',
-    /\b(in|on|at|for|since|by|until)\b\s+(?:\d{4}|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|October|November|December|the\s+morning|the\s+afternoon|the\s+evening|night|noon)\b/gi
-  ),
-
-  // --- 句型 (Linking/Patterns) 與 片語 (PhrasalVerb) ---
-  makeRegexRule(
-    'pattern-there-be',
-    'There is/are/was/were',
-    'JH',
-    'Linking/Patterns',
-    '存在句型。',
-    /\bThere\s+(?:is|are|was|were)\b/gi
-  ),
-  makeRegexRule(
-    'pattern-too-to-so-that',
-    'too ... to / so ... that',
-    'JH',
-    'Linking/Patterns',
-    '常見結果句型。',
-    /\btoo\s+[^\s]+\s+to\s+[a-z]+\b|\bso\s+[^\s]+\s+that\b/gi
-  ),
-  makeRegexRule(
-    'pv-common',
-    '常見片語動詞（look for / look after / give up / take off ...）',
-    'JH',
-    'PhrasalVerb',
-    '入門片語動詞集合偵測。',
-    /\b(look\s+for|look\s+after|give\s+up|take\s+off|turn\s+on|turn\s+off|put\s+on|put\s+off|pick\s+up|set\s+up|carry\s+out|come\s+up\s+with)\b/gi
-  ),
-];
-
-// === 如果需要：集中化的規則查詢 ===
-export function getRuleById(id: string): GrammarRule | undefined {
-  return RULES.find((r) => r.id === id);
-}
-
-// === 抽取 unit-like 物件中的所有可見文字 ===
-function extractAllText(input: unknown): string {
-  if (!input) return '';
-  if (typeof input === 'string') return input;
-  try {
-    const acc: string[] = [];
-    const visit = (v: any) => {
-      if (typeof v === 'string') {
-        acc.push(v);
-      } else if (Array.isArray(v)) {
-        v.forEach(visit);
-      } else if (v && typeof v === 'object') {
-        for (const k of Object.keys(v)) visit((v as any)[k]);
-      }
-    };
-    visit(input as any);
-    return acc.join('\n');
-  } catch {
-    return '';
-  }
-}
-
-// === 與現有 Annot/Unit 流程相容的偵測 API ===
-export function detectGrammarPointsFromUnit(unitOrText: unknown) {
-  const text = extractAllText(unitOrText);
-  const matches = RULES.flatMap((rule) => rule.test(text));
-  return {
-    textLength: text.length,
-    total: matches.length,
-    matches, // RuleMatch[]
-    byRule: groupBy(matches, (m) => m.ruleId),
-    byCategory: groupBy(matches, (m) => m.category),
-    byStage: groupBy(matches, (m) => m.stage),
-  };
-}
-
-export function pickRuleInstances(ruleIds: string[], matches: RuleMatch[]): RuleMatch[] {
-  const set = new Set(ruleIds);
-  return matches.filter((m) => set.has(m.ruleId));
-}
-
-function groupBy<T, K extends string | number | symbol>(
-  arr: T[],
-  key: (t: T) => K
-): Record<K, T[]> {
-  return arr.reduce((acc, item) => {
-    const k = key(item);
-    (acc[k] ||= []).push(item);
-    return acc;
-  }, {} as Record<K, T[]>);
-}
-
-// 可選：提供分類清單（供 UI 顯示）
-export const CATEGORIES: { key: Category; label: string }[] = [
-  { key: 'Tense', label: '時態 Tense' },
-  { key: 'Modal', label: '情態 Modal' },
-  { key: 'Voice', label: '被動 Voice' },
-  { key: 'RelativeClause', label: '關係子句' },
-  { key: 'NounClause', label: '名詞子句' },
-  { key: 'AdverbClause', label: '副詞子句' },
-  { key: 'Conditional', label: '條件句' },
-  { key: 'Comparison', label: '比較級/最高級' },
-  { key: 'Gerund/Infinitive', label: 'V-ing / to VR' },
-  { key: 'Participle', label: '分詞構句' },
-  { key: 'Inversion', label: '倒裝' },
-  { key: 'Subjunctive', label: '虛擬/假設' },
-  { key: 'Article/Quantifier', label: '冠詞/量詞' },
-  { key: 'Preposition', label: '介系詞' },
-  { key: 'Linking/Patterns', label: '常見句型' },
-  { key: 'PhrasalVerb', label: '片語動詞' },
-  { key: 'Other', label: '其他' },
-];
-
-// ===============================
-// ✅ 新增：由規則命中自動萃取學習目標
-// ===============================
 export type LearningGoal = {
   ruleId: string;
   label: string;
   category: Category;
   stage: Stage;
-  count: number; // 該規則在本單元的出現次數
+  count: number;
 };
 
-/**
- * 由單元文本推導「學習目標」：
- * - 先跑 detectGrammarPointsFromUnit 取得 matches
- * - 以 ruleId 彙整出現次數，並帶出 label/category/stage
- * - 依 count DESC 排序，回傳前 topN 筆
- */
-export function deriveLearningGoalsFromUnit(unitOrText: UnitData, topN = 6): LearningGoal[] {
-  const det = detectGrammarPointsFromUnit(unitOrText);
-  const counter = new Map<
-    string,
-    { label: string; category: Category; stage: Stage; count: number }
-  >();
+// ===== 2) 載入編譯後的規則 JSON（唯一來源） =====
+// 檔案路徑：app/reading-links/_logic/grammar_rules_compiled.json
+// @ts-ignore
+import compiledJson from './grammar_rules_compiled.json';
 
-  for (const m of det.matches) {
-    const prev = counter.get(m.ruleId);
-    if (prev) {
-      prev.count += 1;
-    } else {
-      counter.set(m.ruleId, {
-        label: m.label,
-        category: m.category,
-        stage: m.stage,
-        count: 1,
-      });
+export type CompiledGoal = {
+  id: string;
+  label: string;
+  description?: string;
+  category?: Category;
+  stage?: Stage;
+};
+
+export type CompiledPoint = {
+  rule_id: string;
+  label: string;
+  category?: Category;
+  stage?: Stage;
+  patterns?: string[];   // 經驗則比對樣式
+  pattern?: string;      // 早期資料的單一 pattern 欄位
+  explanation?: string;
+  explain?: string;      // 早期欄位名稱相容
+};
+
+export type CompiledStage = {
+  key: string;         // 例 "G7_1"
+  label: string;       // 例 "國一上"
+  stage: Stage;        // 'JH' | 'SH'
+  goals: CompiledGoal[];
+  grammar_points: CompiledPoint[];
+};
+
+type CompiledFile = {
+  version: number;
+  generatedAt: string;
+  stages: CompiledStage[];
+};
+
+const RAW_DATA: CompiledFile =
+  (compiledJson as CompiledFile) ?? { version: 1, generatedAt: '', stages: [] };
+
+// 對外提供唯一的學段清單常數（保持只有一份）
+export const ALL_STAGES: CompiledStage[] = Array.isArray(RAW_DATA?.stages) ? RAW_DATA.stages : [];
+
+// 若未來擴到高中再補更精確邏輯；目前七～九年級都視為國中（JH）
+export const STAGE_MAP_TO_SCHOOL = (_k: string): Stage => 'JH';
+
+// 便利取用
+export function getStage(key: string): CompiledStage | undefined {
+  return ALL_STAGES.find((s) => s.key === key);
+}
+
+// ===== 3) 規則庫建置：把 patterns 轉為 regex =====
+type NormRule = {
+  ruleId: string;
+  label: string;
+  category: Category;
+  stage: Stage;
+  explanation?: string;
+  regexes: RegExp[];
+};
+
+const SAFE = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// 把半結構 pattern 轉為較寬鬆的 regex；若已含明顯 regex meta，直接使用
+function compilePatternsToRegexes(patterns?: string[]): RegExp[] {
+  if (!Array.isArray(patterns)) return [];
+  const regs: RegExp[] = [];
+
+  for (const raw of patterns) {
+    const src = (raw ?? '').trim();
+    if (!src) continue;
+
+    // 若本身像是正則（含 meta），盡量直接採用
+    const looksRegex = /[.*+?^${}()|[\]\\]/.test(src.replace(/\s/g, ''));
+    if (looksRegex) {
+      try {
+        regs.push(new RegExp(src, 'i'));
+        continue;
+      } catch {
+        // 落回寬鬆處理
+      }
+    }
+
+    // 置換常見占位符
+    let p = src;
+    p = p.replace(/\bVpp\b/gi, '(?:\\w+ed|\\w+en|been|gone|done)');
+    p = p.replace(/\bV-ed\b/gi, '\\w+ed');
+    p = p.replace(/\bS\b/gi, '\\b\\w+\\b');
+    p = p.replace(/\bV\b/gi, '\\b\\w+\\b');
+    p = p.replace(/\bO\b/gi, '.+?');
+    p = p.replace(/\bC\b/gi, '.+?');
+    p = p.replace(/\bAdj\b/gi, '\\b\\w+\\b');
+    p = p.replace(/\bAdv\b/gi, '\\b\\w+\\b');
+
+    // have/has → (have|has)
+    p = p.replace(/\b([A-Za-z]+)\/([A-Za-z]+)\b/g, '($1|$2)');
+
+    // A + B → A\s+B
+    p = p.replace(/\s*\+\s*/g, '\\s+');
+
+    // 暫存我們插入的片段，再做跳脫
+    const keepers: string[] = [];
+    let tmp = p.replace(/\((?:[^)]+)\)|\\s\+|\.\+\?|\\w\+\w*|\\b/g, (m) => {
+      keepers.push(m);
+      return `__K${keepers.length - 1}__`;
+    });
+    tmp = SAFE(tmp);
+    tmp = tmp.replace(/__K(\d+)__/g, (_, i) => keepers[Number(i)]);
+
+    try {
+      regs.push(new RegExp(tmp, 'i'));
+    } catch {
+      // 再不行就做純文字包含
+      regs.push(new RegExp(SAFE(src), 'i'));
+    }
+  }
+  return regs;
+}
+
+// 建立 RULES（一次性）
+const RULES: NormRule[] = (() => {
+  const rules: NormRule[] = [];
+  for (const st of ALL_STAGES) {
+    const stageTag = (st.stage ?? STAGE_MAP_TO_SCHOOL(st.key)) as Stage;
+    const items = Array.isArray(st.grammar_points) ? st.grammar_points : [];
+    for (const gp of items) {
+      const ruleId = gp.rule_id || `r_${st.key}_${gp.label ?? 'no_label'}`;
+      const label = gp.label ?? 'Unnamed';
+      const category = (gp.category ?? 'Other') as Category;
+      const explanation = gp.explanation ?? gp.explain ?? undefined;
+      const patt = gp.patterns ?? (gp.pattern ? [gp.pattern] : []);
+      let regexes = compilePatternsToRegexes(patt);
+
+      // 落回：用 label / explanation 粗比對
+      if (!regexes.length) {
+        const seed = [label, explanation].filter(Boolean).join(' ');
+        if (seed.trim()) {
+          try {
+            regexes = [new RegExp(SAFE(seed), 'i')];
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+
+      // 沒有任何可比對 regex 的規則就略過
+      if (!regexes.length) continue;
+
+      rules.push({ ruleId, label, category, stage: stageTag, explanation, regexes });
+    }
+  }
+  return rules;
+})();
+
+// ===== 4) 主體教材抽取（Dialogue/Text/Reading） =====
+const MAIN_KEYS = [
+  'dialogue', 'dialogs', 'dialog', 'conversation',
+  'text', 'passage',
+  'reading', 'readings',
+  'main',
+];
+
+function getDialogueText(u: UnitData): string {
+  if (!u?.dialogues) return '';
+  const parts: string[] = [];
+  Object.values(u.dialogues).forEach((lines) => lines.forEach((l) => l?.en && parts.push(l.en)));
+  return parts.join('\n').trim();
+}
+function getTextText(u: UnitData): string { return (u?.text?.en ?? '').trim(); }
+function getReadingText(u: UnitData): string { return (u?.reading?.en ?? '').trim(); }
+
+// 嘗試從「可能的結構」取出主體文字，容忍大小寫和不同命名
+function pickMainTexts(unitData: any): string {
+  const bucket: string[] = [];
+
+  if (unitData?.presentSections && typeof unitData.presentSections === 'object') {
+    for (const [k, v] of Object.entries(unitData.presentSections)) {
+      const kk = k.toLowerCase();
+      if (!MAIN_KEYS.some((m) => kk.includes(m))) continue;
+      if (!v) continue;
+      if (typeof (v as any).text === 'string') bucket.push((v as any).text);
+      if (Array.isArray((v as any).texts)) bucket.push(...((v as any).texts as string[]));
+      if (typeof (v as any).content === 'string') bucket.push((v as any).content);
     }
   }
 
-  const goals: LearningGoal[] = Array.from(counter.entries())
-    .map(([ruleId, v]) => ({ ruleId, ...v }))
-    .sort((a, b) => (b.count - a.count) || a.label.localeCompare(b.label))
-    .slice(0, topN);
+  if (Array.isArray(unitData?.sections)) {
+    for (const sec of unitData.sections) {
+      const kk = (sec?.type ?? sec?.kind ?? '').toLowerCase();
+      if (MAIN_KEYS.some((m) => kk.includes(m))) {
+        if (typeof sec?.text === 'string') bucket.push(sec.text);
+        if (Array.isArray(sec?.texts)) bucket.push(...sec.texts);
+        if (typeof sec?.content === 'string') bucket.push(sec.content);
+      }
+    }
+  }
 
-  return goals;
+  // 平鋪容錯
+  for (const k of Object.keys(unitData ?? {})) {
+    const kk = k.toLowerCase();
+    if (MAIN_KEYS.some((m) => kk.includes(m))) {
+      const v = (unitData as any)[k];
+      if (typeof v === 'string') bucket.push(v);
+      if (Array.isArray(v)) bucket.push(...(v.filter((x: any) => typeof x === 'string')));
+      if (typeof v?.text === 'string') bucket.push(v.text);
+      if (Array.isArray(v?.texts)) bucket.push(...v.texts);
+    }
+  }
+
+  // 直接使用明確欄位（若提供 UnitData）
+  if (typeof unitData === 'object') {
+    const u = unitData as UnitData;
+    const direct = [getDialogueText(u), getTextText(u), getReadingText(u)].filter(Boolean);
+    bucket.push(...direct);
+  }
+
+  // 去重＋合併
+  return Array.from(new Set(bucket.filter(Boolean))).join('\n');
+}
+
+// ===== 5) 規則偵測（只看主體教材） =====
+export function detectGrammarPointsFromPresentSections(unit: UnitData | string): { matches: RuleMatch[] } {
+  const text =
+    typeof unit === 'string'
+      ? unit
+      : pickMainTexts(unit);
+
+  const matches: RuleMatch[] = [];
+  if (!text?.trim()) return { matches };
+
+  for (const r of RULES) {
+    if (!r.regexes?.length) continue;
+    for (const rx of r.regexes) {
+      rx.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = rx.exec(text))) {
+        const start = Math.max(0, m.index);
+        const end = Math.min(text.length, start + (m[0]?.length || 1));
+        matches.push({
+          ruleId: r.ruleId,
+          label: r.label,
+          category: r.category,
+          stage: r.stage,
+          start,
+          end,
+          explanation: r.explanation,
+        });
+        // 防止 0 長度卡死
+        if (rx.lastIndex === m.index) rx.lastIndex++;
+      }
+    }
+  }
+  return { matches };
+}
+
+// ===== 6) 學習目標：由命中回推 Top-N（無命中才 fallback JSON 目標） =====
+const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+
+export function deriveLearningGoalsFromPresentSections(unit: UnitData, topN = 6): LearningGoal[] {
+  const det = detectGrammarPointsFromPresentSections(unit).matches;
+
+  if (det.length > 0) {
+    const map = new Map<string, LearningGoal>();
+    for (const m of det) {
+      const cur = map.get(m.ruleId) ?? {
+        ruleId: m.ruleId,
+        label: m.label,
+        category: m.category,
+        stage: m.stage,
+        count: 0,
+      };
+      cur.count += 1;
+      map.set(m.ruleId, cur);
+    }
+    return Array.from(map.values())
+      .sort((a, b) => b.count - a.count || a.category.localeCompare(b.category) || a.label.localeCompare(b.label))
+      .slice(0, clamp(topN, 1, 20));
+  }
+
+  // 完全沒命中：以 JSON 內建 goals 為備援（count = 0）
+  const fallback: LearningGoal[] = [];
+  for (const st of ALL_STAGES) {
+    const stageTag = (st.stage ?? STAGE_MAP_TO_SCHOOL(st.key)) as Stage;
+    for (const g of st.goals ?? []) {
+      fallback.push({
+        ruleId: g.id ?? `${st.key}:${g.label}`,
+        label: g.label,
+        category: (g.category ?? 'Other') as Category,
+        stage: (g.stage ?? stageTag) as Stage,
+        count: 0,
+      });
+    }
+  }
+  return fallback.slice(0, clamp(topN, 1, 20));
+}
+
+// ===== 7) 五大句型（S/V/O/C/IO/DO）簡易偵測 =====
+export type FivePatternCounts = {
+  SV: number;       // S + V
+  SVO: number;      // S + V + O
+  SVIODO: number;   // S + V + IO + DO
+  SVOC: number;     // S + V + O + C
+  SVC: number;      // S + V + C
+};
+
+const LINKING_BE = /\b(am|is|are|was|were|be|been|being)\b/i;
+const LINKING_VERBS = /\b(appear|seem|become|feel|look|sound|smell|taste|remain|stay|keep|grow|turn|prove|get)\b/i;
+const PRON_OBJ = /\b(me|you|him|her|it|us|them)\b/i;
+const COMMON_DT = /\b(a|an|the|this|that|these|those|my|your|his|her|its|our|their|some|any|no|each|every|few|little|many|much)\b/i;
+const PREP_TO_FOR = /\b(to|for)\b/i;
+
+function splitSentences(text: string) {
+  return !text
+    ? []
+    : text
+        .replace(/\s+/g, ' ')
+        .split(/(?<=[.!?])\s+(?=[A-Z0-9"'])|[\n\r]+/g)
+        .map((s) => s.trim())
+        .filter(Boolean);
+}
+
+// 非嚴格句法分析；實務啟發式（針對教材文字）
+function classifySentencePattern(sentence: string): keyof FivePatternCounts {
+  const s = sentence.replace(/\s+/g, ' ').trim();
+  if (!s) return 'SV';
+
+  // 連綴句（SVC）
+  if (LINKING_BE.test(s) || LINKING_VERBS.test(s)) {
+    return 'SVC';
+  }
+
+  // SVIODO：及物 + 兩個名詞片語或 + to/for N
+  if (/\b(give|send|show|buy|teach|tell|offer|lend|pay|write|make|bring)\b/i.test(s)) {
+    if (PREP_TO_FOR.test(s) && /(?:to|for)\s+\w+/.test(s)) return 'SVIODO';
+    if (PRON_OBJ.test(s) && /(?:\b[a-z]+\b\s+){1,3}\b[a-z]+\b/i.test(s)) return 'SVIODO';
+  }
+
+  // SVOC：make/keep/leave/find/consider/call/name/elect...
+  if (/\b(make|keep|leave|find|consider|call|name|paint|elect|appoint|drive|turn)\b/i.test(s)) {
+    if (/\b(make|find|consider|call|name|elect|appoint)\b\s+\w+(?:\s+\w+)?\s+\b(\w+ly|\w+ed|\w+en|\w+ful|\w+ous|\w+ive|\w+al|[A-Za-z]+)\b/i.test(s)) {
+      return 'SVOC';
+    }
+  }
+
+  // 一般及物（SVO）
+  if (/\b\w+(?:s|ed|ing)?\b\s+(?:\b\w+\b\s+){0,2}(?:\b\w+\b)/i.test(s) && (PRON_OBJ.test(s) || COMMON_DT.test(s))) {
+    return 'SVO';
+  }
+
+  return 'SV';
+}
+
+export function classifyFiveSentencePatterns(unitOrText: UnitData | string): FivePatternCounts {
+  const text =
+    typeof unitOrText === 'string'
+      ? unitOrText
+      : pickMainTexts(unitOrText);
+
+  const sents = splitSentences(text);
+  const out: FivePatternCounts = { SV: 0, SVO: 0, SVIODO: 0, SVOC: 0, SVC: 0 };
+  sents.forEach((s) => {
+    const k = classifySentencePattern(s);
+    out[k] += 1;
+  });
+  return out;
+}
+
+// ===== 8) 健檢：快速檢視規則載入與可比對性 =====
+export function sanityCheckGrammar(): void {
+  const totalStages = ALL_STAGES.length;
+  const totalRules = RULES.length;
+  const rulesWithRegex = RULES.filter(r => r.regexes.length > 0).length;
+  const sample = RULES.slice(0, 5).map(r => ({
+    ruleId: r.ruleId,
+    label: r.label,
+    regexCount: r.regexes.length,
+    exampleRegex: r.regexes[0]?.toString()
+  }));
+  // 在瀏覽器主控台：
+  // > sanityCheckGrammar()
+  console.table(sample);
+  console.info(`[Grammar] stages=${totalStages}, rules=${totalRules}, usable=${rulesWithRegex}`);
+}
+
+// ===== 9) 舊版別名（保留相容性） =====
+export const detectGrammarPointsFromUnit = detectGrammarPointsFromPresentSections;
+export function deriveLearningGoalsFromUnit(unit: UnitData, topN = 10) {
+  return deriveLearningGoalsFromPresentSections(unit, topN);
 }

@@ -252,3 +252,50 @@ textarea:focus-visible {
 /* ========== 你的既有全域樣式（保留） ========== */
 /* ...（保留你現有內容）... */
 
+/* === 新增：主內容容器（對應 <main class="ec-main">） ===
+   - 與 .container 等寬邏輯一致，避免影響現有 .container 的用法 */
+.ec-main {
+  width: min(100% - 32px, 980px);
+  margin-inline: auto;
+}
+
+/* === 新增：對話圖片的自適應格線（手機單欄、平板/桌機雙欄）
+   - 只有你把容器加上 .dlg-grid 才會生效，不會影響其他區塊 */
+.dlg-grid {
+  display: grid;
+  grid-template-columns: 1fr; /* 手機單欄 */
+  gap: 8px;
+}
+@media (min-width: 768px) {
+  .dlg-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)); /* 平板/桌機雙欄 */
+  }
+}
+
+/* ===（可選）新增：圖片卡片的常用外觀，僅在加上 .img-card 時才會作用 === */
+.img-card {
+  border-radius: 12px;
+  border: 1px solid #e5e7eb;
+  display: block;
+}
+
+/* ===（可選）新增：安全的焦點外框（鍵盤操作更好辨識）=== */
+:where(a, button, [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+/* 對話圖：手機單欄，>= 700px 兩欄；欄寬下限由 --col-min 控制（用 imgW 傳入） */
+.grid-2-responsive {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: 1fr; /* 手機：單欄 */
+  align-items: start;
+  justify-items: center; /* 讓較窄的圖置中 */
+}
+
+@media (min-width: 700px) {
+  .grid-2-responsive {
+    grid-template-columns: repeat(2, minmax(var(--col-min, 200px), 1fr));
+  }
+}
+
